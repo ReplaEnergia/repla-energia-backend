@@ -120,9 +120,10 @@ export class ReviewsService {
         this.logger.error('❌ Fallback também falhou:', fallbackError);
       }
       
+      // Detalhe fica só no log: a rota é pública
       throw new HttpException(
-        `Erro interno: ${error.message}`,
-        HttpStatus.INTERNAL_SERVER_ERROR,
+        'Não foi possível carregar as avaliações no momento.',
+        HttpStatus.SERVICE_UNAVAILABLE,
       );
     }
   }

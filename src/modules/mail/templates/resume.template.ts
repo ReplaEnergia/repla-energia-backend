@@ -93,7 +93,7 @@ export function buildResumeTemplate(
                     <p style="margin: 0 0 4px 0; font-size: 12px; color: #6B7280;
                                text-transform: uppercase; letter-spacing: 0.05em;">Telefone</p>
                     <p style="margin: 0; font-size: 16px; color: #111827;">
-                      <a href="mailto:${escapeHtml(phone)}"
+                      <a href="tel:${escapeHtml(phone.replace(/[^\d+]/g, ''))}"
                          style="color: #16A34A; text-decoration: none; font-weight: 600;">
                         ${escapeHtml(phone)}
                       </a>
@@ -108,10 +108,9 @@ export function buildResumeTemplate(
                     <p style="margin: 0 0 4px 0; font-size: 12px; color: #6B7280;
                                text-transform: uppercase; letter-spacing: 0.05em;">Área de interesse</p>
                     <p style="margin: 0; font-size: 16px; color: #111827;">
-                      <a href="mailto:${escapeHtml(area)}"
-                         style="color: #16A34A; text-decoration: none; font-weight: 600;">
+                      <span style="color: #16A34A; font-weight: 600;">
                         ${escapeHtml(area)}
-                      </a>
+                      </span>
                     </p>
                   </td>
                 </tr>

@@ -56,8 +56,8 @@ export class ReviewsController {
         environment: {
           redisUrlConfigured: !!process.env.KV_REST_API_URL,
           redisTokenConfigured: !!process.env.KV_REST_API_TOKEN,
-          placeIdConfigured: !!process.env.PLACE_ID,
-          apiKeyConfigured: !!process.env.API_KEY
+          placeIdConfigured: !!process.env.GOOGLE_PLACE_ID,
+          apiKeyConfigured: !!process.env.GOOGLE_API_KEY
         }
       };
     } catch (error) {

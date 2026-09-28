@@ -5,18 +5,14 @@ import {
   BadRequestException,
 } from '@nestjs/common';
 import { Resend } from 'resend';
-import { SendEmailDto, EmailType } from './dto/send-email.dto';
+import { SendEmailDto, EmailType, AttachmentDto, MAX_ATTACHMENT_BYTES } from './dto/send-email.dto';
 import { buildContactTemplate } from './templates/contact.template';
 import { buildResumeTemplate } from './templates/resume.template';
 
 import { ConfigService } from '@nestjs/config';
 
-/**
- * Limite máximo do anexo em bytes: 10MB.
- * Base64 infla o tamanho em ~33%, então verificamos o tamanho
- * do conteúdo base64 antes do envio.
- */
-const MAX_ATTACHMENT_SIZE_BYTES = 10 * 1024 * 1024; // 10MB em bytes originais
+/** Assinatura que todo arquivo PDF tem nos primeiros bytes. */
+const PDF_SIGNATURE = Buffer.from('%PDF-');
 
 @Injectable()
 export class MailService {
@@ -28,24 +24,14 @@ export class MailService {
   private readonly fromResumeEmail: string;
 
   constructor(private readonly configService: ConfigService) {
-    const apiKey = this.configService.get<string>('RESEND_API_KEY');
+    // RESEND_API_KEY e MAIL_TO são validadas no boot (common/env.validation.ts):
+    // sem elas a API não sobe, em vez de cair em chave falsa ou destinatário de terceiros.
+    this.resend = new Resend(this.configService.getOrThrow<string>('RESEND_API_KEY'));
+    this.toEmail = this.configService.getOrThrow<string>('MAIL_TO');
 
-    if (!apiKey) {
-      this.logger.warn(
-        'RESEND_API_KEY não configurada. Usando chave de teste. O envio de e-mails falhará.',
-      );
-      this.resend = new Resend('re_dummy_fallback_key');
-    } else {
-      this.resend = new Resend(apiKey);
-    }
-
-    this.toEmail = this.configService.get<string>('MAIL_TO') ?? 'destino@email.com';
-
-    // Remetente padrão de contato
+    // Remetentes: defaults no domínio da própria empresa
     this.fromContactEmail =
       this.configService.get<string>('MAIL_FROM') ?? 'Site <contato@replaenergia.com.br>';
-
-    // Remetente de currículos
     this.fromResumeEmail =
       this.configService.get<string>('MAIL_RESUME_FROM') ?? 'Site <curriculo@replaenergia.com.br>';
   }
@@ -54,7 +40,7 @@ export class MailService {
    * Envia um e-mail utilizando o Resend SDK.
    *
    * Fluxo:
-   * 1. Valida o tamanho do anexo (se houver)
+   * 1. Valida o anexo (só currículo, só PDF real, até 3MB)
    * 2. Seleciona o template HTML com base no campo `type`
    * 3. Monta e envia o e-mail via Resend
    * 4. Retorna resposta padronizada de sucesso ou lança exceção
@@ -62,10 +48,11 @@ export class MailService {
   async sendEmail(dto: SendEmailDto): Promise<{ success: boolean; message: string }> {
     const { type, name, email, subject, message, attachment, phone, area } = dto;
 
-    // Validação do tamanho do anexo (10MB limite)
-    if (attachment) {
-      this.validateAttachmentSize(attachment.content);
+    if (type === EmailType.CONTACT && attachment) {
+      throw new BadRequestException('Mensagens de contato não aceitam anexo.');
     }
+
+    const safeAttachment = attachment ? this.validateAttachment(attachment) : null;
 
     // Seleciona o template correto baseado no tipo de e-mail
     const htmlTemplate = this.buildTemplate(type, { name, email, subject, message, phone, area });
@@ -79,14 +66,7 @@ export class MailService {
         to: [this.toEmail],
         subject,
         html: htmlTemplate,
-        attachments: attachment
-          ? [
-            {
-              filename: attachment.filename,
-              content: attachment.content,
-            },
-          ]
-          : [],
+        attachments: safeAttachment ? [safeAttachment] : [],
       });
 
       if (error) {
@@ -94,9 +74,7 @@ export class MailService {
         throw new InternalServerErrorException('Erro ao enviar e-mail');
       }
 
-      this.logger.log(
-        `E-mail do tipo "${type}" enviado com sucesso de: ${email || 'Anônimo'}`,
-      );
+      this.logger.log(`E-mail do tipo "${type}" enviado com sucesso`);
       return { success: true, message: 'Email enviado com sucesso' };
     } catch (err) {
       // Re-lança erros HTTP do NestJS (BadRequest, etc.)
@@ -110,25 +88,48 @@ export class MailService {
   }
 
   /**
-   * Valida o tamanho do conteúdo Base64 do anexo.
-   * Converte de Base64 para bytes e compara com o limite de 10MB.
+   * Valida o anexo no servidor (o formulário do site pode ser contornado):
+   * - conteúdo decodificado de até 3MB
+   * - começa com a assinatura %PDF- (é um PDF de verdade, não só no nome)
+   * - nome do arquivo normalizado e sempre terminando em .pdf
    *
-   * @param base64Content - Conteúdo do arquivo em Base64
-   * @throws BadRequestException se o arquivo exceder 10MB
+   * @throws BadRequestException se o anexo não for um PDF válido
    */
-  private validateAttachmentSize(base64Content: string): void {
-    // Remove possível prefixo data URI (ex: "data:application/pdf;base64,")
-    const base64Data = base64Content.includes(',')
-      ? base64Content.split(',')[1]
-      : base64Content;
+  validateAttachment(attachment: AttachmentDto): { filename: string; content: Buffer } {
+    const base64Data = attachment.content.includes(',')
+      ? attachment.content.split(',')[1]
+      : attachment.content;
+    const content = Buffer.from(base64Data, 'base64');
 
-    // Calcula tamanho em bytes: (length * 3) / 4 - padding
-    const padding = (base64Data.endsWith('==') ? 2 : base64Data.endsWith('=') ? 1 : 0);
-    const sizeInBytes = (base64Data.length * 3) / 4 - padding;
-
-    if (sizeInBytes > MAX_ATTACHMENT_SIZE_BYTES) {
-      throw new BadRequestException('O anexo excede o limite máximo de 10MB.');
+    if (content.length === 0) {
+      throw new BadRequestException('O anexo está vazio.');
     }
+
+    if (content.length > MAX_ATTACHMENT_BYTES) {
+      throw new BadRequestException('O anexo excede o limite máximo de 3MB.');
+    }
+
+    if (!content.subarray(0, PDF_SIGNATURE.length).equals(PDF_SIGNATURE)) {
+      throw new BadRequestException('Apenas arquivos PDF são aceitos.');
+    }
+
+    return { filename: this.sanitizeFilename(attachment.filename), content };
+  }
+
+  /**
+   * Remove caminho, caracteres de controle e símbolos do nome, e força a extensão .pdf.
+   */
+  sanitizeFilename(filename: string): string {
+    const base = filename.split(/[\\/]/).pop() ?? '';
+    const stem = base
+      .replace(/\.pdf$/i, '')
+      .normalize('NFD')
+      .replace(/[̀-ͯ]/g, '')
+      .replace(/[^A-Za-z0-9 _().-]/g, '')
+      .replace(/\.+/g, '.')
+      .trim()
+      .slice(0, 100);
+    return `${stem || 'curriculo'}.pdf`;
   }
 
   /**

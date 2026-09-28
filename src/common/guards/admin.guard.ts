@@ -4,7 +4,24 @@ import {
   Injectable,
   UnauthorizedException,
 } from '@nestjs/common';
+import { createHash, timingSafeEqual } from 'node:crypto';
 import { Request } from 'express';
+
+/**
+ * Compara dois segredos em tempo constante.
+ * Os valores passam por SHA-256 antes, para terem sempre o mesmo tamanho
+ * (timingSafeEqual exige buffers iguais e o tamanho não pode vazar).
+ */
+export function safeEqual(received: string, expected: string): boolean {
+  const a = createHash('sha256').update(received).digest();
+  const b = createHash('sha256').update(expected).digest();
+  return timingSafeEqual(a, b);
+}
+
+/** Aceita só header com valor único (string); arrays e ausência viram undefined. */
+function singleHeader(value: string | string[] | undefined): string | undefined {
+  return typeof value === 'string' && value !== '' ? value : undefined;
+}
 
 /**
  * AdminGuard
@@ -20,15 +37,16 @@ export class AdminGuard implements CanActivate {
     const request = context.switchToHttp().getRequest<Request>();
 
     // 1. Verifica token administrativo (API Key manual)
-    const token = request.headers['x-api-key'] || request.headers['x-revalidate-token'];
+    const token =
+      singleHeader(request.headers['x-api-key']) ?? singleHeader(request.headers['x-revalidate-token']);
     const expectedToken = process.env.ADMIN_API_KEY || process.env.GALLERY_REVALIDATE_TOKEN;
 
     // 2. Verifica token de Cron da Vercel
-    const authHeader = request.headers['authorization'];
+    const authHeader = singleHeader(request.headers['authorization']);
     const cronSecret = process.env.CRON_SECRET;
 
     // Se a requisição veio do Vercel Cron, está autorizada.
-    if (cronSecret && authHeader === `Bearer ${cronSecret}`) {
+    if (cronSecret && authHeader && safeEqual(authHeader, `Bearer ${cronSecret}`)) {
       return true;
     }
 
@@ -37,7 +55,7 @@ export class AdminGuard implements CanActivate {
       throw new UnauthorizedException('Chave administrativa não configurada no servidor.');
     }
 
-    if (token !== expectedToken) {
+    if (!token || !safeEqual(token, expectedToken)) {
       throw new UnauthorizedException('Token administrativo ou Cron inválido ou ausente.');
     }
 

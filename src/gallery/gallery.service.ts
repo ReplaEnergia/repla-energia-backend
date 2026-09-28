@@ -261,7 +261,7 @@ export class GalleryService {
     } catch (error) {
       this.logger.error('❌ Erro ao limpar cache:', error);
       throw new HttpException(
-        `Erro ao limpar cache: ${error.message}`,
+        'Erro ao limpar cache.',
         HttpStatus.INTERNAL_SERVER_ERROR,
       );
     }
