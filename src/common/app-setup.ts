@@ -7,6 +7,7 @@ import { INestApplication } from '@nestjs/common';
 const DEFAULT_ORIGINS = [
   'https://www.replaenergia.com.br',
   'https://replaenergia.com.br',
+  'https://homolog.replaenergia.com.br', // homologação (branch homolog do front)
   'http://localhost:8080', // vite dev
   'http://localhost:4173', // vite preview
 ];
